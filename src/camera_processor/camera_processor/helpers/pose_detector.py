@@ -1,31 +1,65 @@
 import os
 os.environ['KMP_DUPLICATE_LIB_OK'] = 'TRUE'
-
-from ultralytics import YOLO
-import torch
 import cv2
-import time
 import numpy as np
-from ament_index_python.packages import get_package_share_directory, PackageNotFoundError
 
-def pose_process_frame_keypoints(frame):
-    # Variáveis para calcular FPS
-    fps_counter = 0
-    start_time = time.time()
-    fps = 0
+#------------------ A I -----------------------------------------------------
 
-    pkg_share = get_package_share_directory('camera_processor')
-    model_dir = os.path.join(pkg_share, 'models')
-    model_path = os.path.join(model_dir, 'best.pt')
+"""
+Processes a video frame using a pose detection model.
 
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    #print(f"A usar dispositivo: {device}")
+    Args:
+        frame (np.ndarray): BGR image frame.
+        model: Training pose detection model.
+        logger: Logger to record detection information.
 
-    #model = YOLO(model_path).to(device)
-    model = YOLO(model_path).to(device)
+    Returns:
+        annotated_frame (np.ndarray): Frame with drawn boxes and annotations.
+        detected_poses (List[str]): List of labels for poses detected in the frame.
+    """
+def pose_process_frame_model(frame, model, logger):
 
-    # Usar tracking em vez de deteção simples
-    results = model.track(frame, persist=True, device=device, verbose=False)
+    # Use simple detection instead of tracking (no lap required)
+    results = model(frame, verbose=False)  
+
+    logger.info(f"Results length: {len(results)}")
+    #logger.info(f"Results: {results}"
+
+    # Get annotated frame
+    annotated_frame = results[0].plot()
+
+    detected_poses = []
+    
+    # Process results
+    for r in results:
+        # Get labels from boxes
+        if r.boxes:
+            for box in r.boxes:
+                class_id = int(box.cls[0])
+                label = r.names[class_id]
+                detected_poses.append(label)
+        
+        # Create the visual frame with boxes drawn on it
+        annotated_frame = r.plot()
+
+    return annotated_frame, detected_poses
+
+#------------------ H E U R I S T I C -----------------------------------------------------
+
+"""
+ Processes a video frame to detect poses using keypoints and heuristics.
+
+    Args:
+        frame (np.ndarray): BGR image frame.
+        model: YOLOv8-compatible pose detection model.
+
+    Returns:
+        annotated_frame (np.ndarray): Frame with drawn keypoints and pose labels.
+        detected_poses (List[str]): List of heuristic classifications of detected poses.
+"""
+def pose_process_frame_keypoints(frame, model):
+    # Usar detección simple em vez de tracking
+    results = model(frame, verbose=False)
         
     # Obter frame anotado
     annotated_frame = results[0].plot()
@@ -47,32 +81,26 @@ def pose_process_frame_keypoints(frame):
                 
             print(f"Pessoa {i+1}: {pose}")
         
-    # Calcular FPS
-    fps_counter += 1
-    elapsed_time = time.time() - start_time
-    if elapsed_time > 1.0:  # Atualizar a cada segundo
-        fps = fps_counter / elapsed_time
-        fps_counter = 0
-        start_time = time.time()
-        
-    # Mostrar FPS no frame
-    cv2.putText(annotated_frame, f'FPS: {fps:.2f}', (10, 30), 
-        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-
     return annotated_frame, detected_poses
-        
 
+        
+"""
+ Classifies a person's overall pose based on YOLOv8-pose keypoints.
+
+    Args:
+        keypoints (np.ndarray): Array of keypoints with format (17,3), where each row contains
+                                [x, y, confidence] for [nose, left_eye, right_eye, left_ear, right_ear,
+                                left_shoulder, right_shoulder, left_elbow, right_elbow, left_wrist,
+                                right_wrist, left_hip, right_hip, left_knee, right_knee, left_ankle, right_ankle].
+
+    Returns:
+        pose (str): Pose classification. Can be: standing, sitting, lying, unknown(insufficient information)
+"""
 
 def classify_pose(keypoints):
-    """
-    Classifica a pose geral baseada em keypoints do YOLOv8-pose.
-    Keypoints: [nose, left_eye, right_eye, left_ear, right_ear, left_shoulder, right_shoulder,
-                left_elbow, right_elbow, left_wrist, right_wrist, left_hip, right_hip,
-                left_knee, right_knee, left_ankle, right_ankle]
-    """
     conf_threshold = 0.5
     if keypoints.shape[0] < 17:
-        return "Desconhecida"
+        return "unknown"
     
     pts = keypoints[:, :2]
     vis = keypoints[:, 2] > conf_threshold
@@ -85,7 +113,7 @@ def classify_pose(keypoints):
     has_ankles = vis[15] and vis[16]
     
     if not (has_shoulders and has_hips):
-        return "Desconhecida"
+        return "unknown"
     
     # Calcular posições relativas
     shoulder_center = (pts[5] + pts[6]) / 2
@@ -126,13 +154,13 @@ def classify_pose(keypoints):
     
     # Classificação heurística melhorada
     if orientation == "horizontal":
-        pose = "Deitada"
+        pose = "lying"
     elif leg_angle == "dobrada":
-        pose = "Sentada"
+        pose = "sitting"
     elif leg_angle == "estendida":
-        pose = "De pe"
+        pose = "standing"
     else:
-        pose = "Desconhecida"
+        pose = "unknown"
     
     return pose
 

@@ -1,7 +1,4 @@
 import rclpy
-import os
-import cv2
-
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
@@ -10,32 +7,38 @@ from cv_bridge import CvBridge
 from camera_processor.helpers.pose_heuristic import pose_process_frame_keypoints
 
 """
-ROS2 Node for real-time human pose detection.
+ROS2 Node for real-time human detection and counting.
 
-Subscribes to raw camera images, processes them using computer vision
-to detect people, and the pose of them.
+This node subscribes to raw camera images, processes each frame using a YOLOv8
+model to detect people, and publishes both the detection status and the number
+of detected persons. Optionally, it can also publish an annotated image for
+visualization.
 
-Subscribes:
-    /camera/image_raw (sensor_msgs/Image): The raw video stream input.
+Subscriptions:
+    /camera/image_raw (sensor_msgs/Image): Raw camera video stream.
+
+Publishers:
+    person/detected (std_msgs/Bool): Indicates whether at least one person is detected.
+    person/count (std_msgs/Int32): Number of detected persons in the current frame.
+    person/processed_image (sensor_msgs/Image): Annotated image with detections (only if 'show_gui' is enabled).
+
+Parameters:
+    show_gui (bool): If True, publishes the processed image with detections.
 
 Attributes:
-    subscription (rclpy.Subscription): Subscriber to the '/camera/image_raw' topic.
-    bridge (CvBridge): Converter between OpenCV images and ROS2 Image messages.
+    subscription (rclpy.Subscription): Subscriber to '/camera/image_raw'.
+    detected_pub (rclpy.Publisher): Publisher for the 'person/detected' topic.
+    count_pub (rclpy.Publisher): Publisher for the 'person/count' topic.
+    image_pub (rclpy.Publisher): Publisher for processed images (if enabled).
+    bridge (CvBridge): Converter between ROS Image messages and OpenCV images.
+    model (YOLO): YOLOv8 pose model used for person detection.
 """
 class HeuristicPoseNode(Node):
     def __init__(self):
         super().__init__('heuristic_pose')  # ROS node name
-        self.get_logger().info("Node 'heuristic_pose' started!")
 
-        # parameter for GUI toggle
         self.declare_parameter('show_gui', False)
         self.show_gui = self.get_parameter('show_gui').value
-
-        if self.show_gui:
-            cv2.namedWindow("Real Frame", cv2.WINDOW_NORMAL)
-            cv2.resizeWindow("Real Frame", 800, 600)
-            cv2.namedWindow("Processed Frame", cv2.WINDOW_NORMAL)
-            cv2.resizeWindow("Processed Frame", 800, 600)
 
         #subscribe the image topic 
         self.subscription = self.create_subscription(
@@ -43,7 +46,10 @@ class HeuristicPoseNode(Node):
             '/camera/image_raw',
             self.listener_callback,
             10)
-        
+
+        if self.show_gui:
+            self.image_pub = self.create_publisher(Image, 'pose_heuristic/processed_image', 1)
+
         #create an boolean topic to see if some person is present in frame or not 
         self.detected_pub = self.create_publisher(String, 'pose/heuristic/detected', 10)
         self.bridge = CvBridge()
@@ -52,12 +58,7 @@ class HeuristicPoseNode(Node):
         frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
 
         # process the current frame in computer vision script
-        processed_frame, detected_poses  = pose_process_frame_keypoints(frame)
-
-        if self.show_gui:
-            cv2.imshow("Real Frame", frame)
-            cv2.imshow("Processed Frame", processed_frame)
-            cv2.waitKey(1)
+        processed_frame, detected_poses  = pose_process_frame_keypoints(frame, self.model)
 
         # 1. Publish the detection message (e.g., the combined pose string)
         if detected_poses:
@@ -68,8 +69,6 @@ class HeuristicPoseNode(Node):
             det_msg.data = f"Detected {len(detected_poses)} people. Poses: {pose_string}"
             self.detected_pub.publish(det_msg)
             
-            # Use ROS logging for status updates
-            self.get_logger().info(f"Published detection: {det_msg.data}")
         else:
             # Publish a message if no person is detected
             det_msg = String()
@@ -78,11 +77,10 @@ class HeuristicPoseNode(Node):
             self.get_logger().debug("No person detected.") # Use debug for frequent non-critical updates
 
 
-        # Display the frames using the annotated_frame result
-        cv2.namedWindow("Processed Frame", cv2.WINDOW_NORMAL)
-        cv2.resizeWindow("Processed Frame", 800, 600)
-        cv2.imshow("Processed Frame", processed_frame)
-        cv2.waitKey(1) # Important for cv2.imshow to work
+        #publish the processed image for the Web Server
+        if self.show_gui:
+            img_msg = self.bridge.cv2_to_imgmsg(processed_frame, encoding="bgr8")
+            self.image_pub.publish(img_msg)
 
 
 def main(args=None):
@@ -90,8 +88,6 @@ def main(args=None):
     node = HeuristicPoseNode()
     rclpy.spin(node)
     node.destroy_node()
-    if node.show_gui:
-        cv2.destroyAllWindows()
     rclpy.shutdown()
 
 if __name__ == '__main__':
