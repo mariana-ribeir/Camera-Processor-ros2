@@ -1,6 +1,18 @@
 from launch import LaunchDescription
 from launch_ros.actions import Node
 
+"""
+Launch file for the Full Human Pose Detection and Fusion Pipeline.
+
+This script orchestrates the following data flow:
+1. Camera Simulator: Provides the raw video stream.
+2. Person Processor: Detects and tracks people (Bounding Boxes).
+3. AI & Heuristic Nodes: Calculate poses based on detections.
+4. Pose Processor: Fuses and stabilizes pose data.
+5. Web Video Server: Streams processed frames to a browser at http://localhost:8080.
+
+Note: 'show_gui' is enabled for processing nodes to allow remote visualization.
+"""
 def generate_launch_description():
     return LaunchDescription([
         Node(
@@ -8,14 +20,6 @@ def generate_launch_description():
             executable='camera_simulator',
             parameters=[{'show_gui': True}],
             name='camera_simulator'
-        ),
-
-        Node(
-            package='camera_processor',
-            executable='color_processor',
-            name='color_processor',
-            parameters=[{'show_gui': True}],
-            output='screen'
         ),
         
         Node(
@@ -52,7 +56,7 @@ def generate_launch_description():
             package='web_video_server',
             executable='web_video_server',
             name='web_video_server',
-            parameters=[{'port': 8080}],
+            parameters=[{'port': 8080, 'address': '0.0.0.0'}],
             output='screen'
-        )
+        ),
     ])

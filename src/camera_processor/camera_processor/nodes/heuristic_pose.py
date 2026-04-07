@@ -1,94 +1,134 @@
+import os
+import torch
 import rclpy
+import threading
 from rclpy.node import Node
-from sensor_msgs.msg import Image
-from std_msgs.msg import String
+from ultralytics import YOLO
 from cv_bridge import CvBridge
-
-from camera_processor.helpers.pose_heuristic import pose_process_frame_keypoints
+from sensor_msgs.msg import Image
+from rclpy.executors import MultiThreadedExecutor
+from ament_index_python import get_package_share_directory
+from camera_processor.helpers.pose_detector import pose_process_frame_keypoints
+from camera_interfaces.msg import PersonDetectionArray, PoseDetectionArray, PoseDetection
 
 """
-ROS2 Node for real-time human detection and counting.
+ROS2 Node for heuristic human pose detection.
 
-This node subscribes to raw camera images, processes each frame using a YOLOv8
-model to detect people, and publishes both the detection status and the number
-of detected persons. Optionally, it can also publish an annotated image for
-visualization.
+This node synchronizes raw camera images with person detection data. It uses 
+a YOLOv8-pose model to extract skeletal keypoints and maps them to existing 
+person IDs provided by an external detection node.
 
 Subscriptions:
-    /camera/image_raw (sensor_msgs/Image): Raw camera video stream.
+    /camera/image_raw (sensor_msgs/Image): The video stream to process.
+    /person/detections (camera_interfaces/PersonDetectionArray): Bounding boxes and IDs.
 
 Publishers:
-    person/detected (std_msgs/Bool): Indicates whether at least one person is detected.
-    person/count (std_msgs/Int32): Number of detected persons in the current frame.
-    person/processed_image (sensor_msgs/Image): Annotated image with detections (only if 'show_gui' is enabled).
+    /pose/heuristic/detected (camera_interfaces/PoseDetectionArray): The final pose data.
+    /pose_heuristic/processed_image (sensor_msgs/Image): Debug view (if show_gui is True).
 
 Parameters:
-    show_gui (bool): If True, publishes the processed image with detections.
-
-Attributes:
-    subscription (rclpy.Subscription): Subscriber to '/camera/image_raw'.
-    detected_pub (rclpy.Publisher): Publisher for the 'person/detected' topic.
-    count_pub (rclpy.Publisher): Publisher for the 'person/count' topic.
-    image_pub (rclpy.Publisher): Publisher for processed images (if enabled).
-    bridge (CvBridge): Converter between ROS Image messages and OpenCV images.
-    model (YOLO): YOLOv8 pose model used for person detection.
+    show_gui (bool): Toggle for the debug image publisher.
 """
+
 class HeuristicPoseNode(Node):
     def __init__(self):
         super().__init__('heuristic_pose')  # ROS node name
+        self.get_logger().info("Node 'heuristic_pose' started!")
+
 
         self.declare_parameter('show_gui', False)
         self.show_gui = self.get_parameter('show_gui').value
+
+        pkg_share = get_package_share_directory('camera_processor')
+        model_path = os.path.join(pkg_share, 'models', 'yolov8n-pose.pt')
+
+        # load the model
+        self.model = YOLO(model_path)
+        self.get_logger().info(f"Loading YOLO model from {model_path}...")
+
+        #ROS
+        self.bridge = CvBridge()
+
+        # State (thread-safe-ish)
+        self.last_frame = None
+        self.latest_detections = None
+        self.processing = False
 
         #subscribe the image topic 
         self.subscription = self.create_subscription(
             Image,
             '/camera/image_raw',
-            self.listener_callback,
-            10)
+            self.image_callback,
+            1)
+
+        self.create_subscription(
+            PersonDetectionArray,
+            '/person/detections',
+            self.detections_callback,
+            1
+        )
 
         if self.show_gui:
             self.image_pub = self.create_publisher(Image, 'pose_heuristic/processed_image', 1)
 
-        #create an boolean topic to see if some person is present in frame or not 
-        self.detected_pub = self.create_publisher(String, 'pose/heuristic/detected', 10)
-        self.bridge = CvBridge()
+        self.pose_pub = self.create_publisher(
+            PoseDetectionArray,
+            '/pose/heuristic/detected',
+            1
+        )
+        
+        self.create_timer(0.05, self.process)
 
-    def listener_callback(self, msg):
-        frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+    def image_callback(self, msg):
+            self.last_frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
 
-        # process the current frame in computer vision script
-        processed_frame, detected_poses  = pose_process_frame_keypoints(frame, self.model)
+    def detections_callback(self, msg):
+        self.latest_detections = msg.detections
 
-        # 1. Publish the detection message (e.g., the combined pose string)
-        if detected_poses:
-            # Combine all detected poses into a single string for publishing
-            pose_string = ", ".join(detected_poses)
-            
-            det_msg = String()
-            det_msg.data = f"Detected {len(detected_poses)} people. Poses: {pose_string}"
-            self.detected_pub.publish(det_msg)
-            
-        else:
-            # Publish a message if no person is detected
-            det_msg = String()
-            det_msg.data = "No person detected."
-            self.detected_pub.publish(det_msg)
-            self.get_logger().debug("No person detected.") # Use debug for frequent non-critical updates
+    def process(self):
+        if self.processing or self.last_frame is None or self.latest_detections is None:
+            return
 
+        self.processing = True
+        frame = self.last_frame.copy()
 
-        #publish the processed image for the Web Server
+        threading.Thread(target=self._process_frame, args=(frame,), daemon=True).start()
+
+    def _process_frame(self, frame):
+        pose_array = PoseDetectionArray()
+        pose_array.header.stamp = self.get_clock().now().to_msg()
+
+        with torch.inference_mode():
+            processed_frame, detected_poses = pose_process_frame_keypoints(frame, self.model)
+
+        for det, pose in zip(self.latest_detections, detected_poses):
+            pose_msg = PoseDetection()
+            pose_msg.id = det.id
+            pose_msg.pose = pose
+            pose_array.pose_detections.append(pose_msg)
+
+        self.pose_pub.publish(pose_array)
+
         if self.show_gui:
             img_msg = self.bridge.cv2_to_imgmsg(processed_frame, encoding="bgr8")
             self.image_pub.publish(img_msg)
 
+        self.processing = False
+
 
 def main(args=None):
     rclpy.init(args=args)
+
     node = HeuristicPoseNode()
-    rclpy.spin(node)
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+
+    try:
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+
     node.destroy_node()
-    rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

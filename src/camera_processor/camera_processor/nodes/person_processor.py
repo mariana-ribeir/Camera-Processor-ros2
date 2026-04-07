@@ -1,52 +1,53 @@
 import rclpy
 import os
-import cv2
-
+import torch
+import threading
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Int32
 from cv_bridge import CvBridge
 from ament_index_python.packages import get_package_share_directory
+from rclpy.executors import MultiThreadedExecutor
 from ultralytics import YOLO
+from camera_interfaces.msg import PersonDetection, PersonDetectionArray
 
-from camera_processor.processor import (
+from camera_processor.helpers.person_detector import (
     person_process_frame,
-    adjust_similarity_threshold,
-    reset_person_database,
-    get_similarity_threshold,
 )
 
 """
-ROS2 Node for real-time human detection and counting.
+ROS2 Node for real-time human detection and tracking.
 
-Subscribes to raw camera images, processes them using computer vision
-to detect people, and publishes the detection status and count.
-Also allows runtime adjustment of the similarity threshold via keyboard input.
+This node acts as the primary detector for the system. It processes raw camera 
+images using a YOLOv8-pose model to identify people, generates tracking IDs, 
+and provides bounding box coordinates for use by downstream pose-estimation nodes.
 
-Subscribes:
+Subscriptions:
     /camera/image_raw (sensor_msgs/Image): The raw video stream input.
 
 Publishers:
-    person/detected (std_msgs/Bool): Indicates whether at least one person is detected.
-    person/count (std_msgs/Int32): Number of detected persons in the current frame.
-    person/processed_image (sensor_msgs/Image): Annotated image with detections (only if 'show_gui' is enabled).
+    /person/detections (camera_interfaces/PersonDetectionArray): Array containing tracking IDs and bounding boxes (x, y, w, h).
+    /person/detected (std_msgs/Bool): True if at least one person is in frame.
+    /person/processed_image (sensor_msgs/Image): Annotated image with bounding boxes and IDs (if show_gui is enabled).
 
 Parameters:
-    show_gui (bool): If True, publishes the processed image with detections.
+    show_gui (bool): If True, publishes the annotated visualization frame.
 
 Attributes:
-    subscription (rclpy.Subscription): Subscriber to '/camera/image_raw'.
-    detected_pub (rclpy.Publisher): Publisher for the 'person/detected' topic.
-    count_pub (rclpy.Publisher): Publisher for the 'person/count' topic.
-    image_pub (rclpy.Publisher): Publisher for processed images (if enabled).
-    bridge (CvBridge): Converter between ROS Image messages and OpenCV images.
-    model (YOLO): YOLOv8 pose model used for person detection.
+    model (YOLO): YOLOv8-pose model used as a person detector.
+    bridge (CvBridge): Utility for ROS-to-OpenCV image conversion.
+    last_frame (ndarray): The most recent frame stored for the processing timer.
+    detections_pub (rclpy.Publisher): Publisher for the structured detection data.
 """
-class PersonProcessor(Node):
+
+class PersonProcessorNode(Node):
     def __init__(self):
-        super().__init__('person_processor')  # ROS node name
+        super().__init__('person_processor')  
         self.get_logger().info("Node 'person_processor' started!")
-        self.get_logger().info(f"Similarity threshold start value: {get_similarity_threshold():.2f}")
+
+        self.bridge = CvBridge()
+        self.last_frame = None
+        self.processing = False
 
         #publish the processed image so we can see it remotely
         self.declare_parameter('show_gui', False)
@@ -60,48 +61,85 @@ class PersonProcessor(Node):
         self.get_logger().info(f"Loading YOLO model from {model_path}...")
         self.model = YOLO(model_path)
 
+        #publishers for detection and count
+        self.detected_pub = self.create_publisher(Bool, 'person/detected', 10)
+        #publish detections (bbox + id)
+        self.detections_pub = self.create_publisher(
+            PersonDetectionArray,
+            'person/detections',
+            10
+        )
+
         if self.show_gui:
             self.image_pub = self.create_publisher(Image, 'person/processed_image', 1)
-        
-        #subscribe the image topic 
+
+        #subscribe the image topic  
         self.subscription = self.create_subscription(
             Image,
             '/camera/image_raw',
-            self.listener_callback,
-            10)
-        #create an boolean topic to see if some person is present in frame or not 
-        self.detected_pub = self.create_publisher(Bool, 'person/detected', 10)
-        #create an iny topic to count how many person are present in frame
-        self.count_pub = self.create_publisher(Int32, 'person/count', 10)
-        self.bridge = CvBridge()
+            self.image_callback,
+            1)
+               
+        self.create_timer(0.1, self.process)
+        
 
-    def listener_callback(self, msg):
-        frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+    def image_callback(self, msg):
+        self.last_frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
 
-        # process the current frame in computer vision script
-        processed_frame, people_detected, people_count  = person_process_frame(frame, self.model)
+    def process(self):
+        if self.processing or self.last_frame is None:
+            return
 
-        #publish detection message
-        det_msg = Bool()
-        det_msg.data = people_detected
-        self.detected_pub.publish(det_msg)
+        # mark as processing immediately
+        self.processing = True
 
-        # Publish count message
-        count_msg = Int32()
-        count_msg.data = people_count  # set the Python int into the ROS message
-        self.count_pub.publish(count_msg)
+        # copy latest frame
+        frame = self.last_frame.copy()
 
-        #publish the processed image for the Web Server 
+        # run heavy YOLO in a separate thread to avoid blocking subscriber
+        threading.Thread(target=self._process_frame, args=(frame,), daemon=True).start()
+
+    def _process_frame(self, frame):
+        with torch.inference_mode():
+            processed_frame, people_detected, count, detections = person_process_frame(frame, self.model)
+
+        # publish detections
+        msg = PersonDetectionArray()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = "camera_frame"
+        for det in detections:
+            pid, x, y, w, h, confidence = det
+            det_msg = PersonDetection()
+            det_msg.id = pid
+            det_msg.x = x
+            det_msg.y = y
+            det_msg.width = w
+            det_msg.height = h
+            det_msg.confidence = confidence
+            msg.detections.append(det_msg)
+
+        self.detections_pub.publish(msg)
+        self.detected_pub.publish(Bool(data=bool(people_detected)))
+
         if self.show_gui:
             img_msg = self.bridge.cv2_to_imgmsg(processed_frame, encoding="bgr8")
             self.image_pub.publish(img_msg)
 
+        self.processing = False
+
 def main(args=None):
     rclpy.init(args=args)
-    node = PersonProcessor()
-    rclpy.spin(node)
+
+    node = PersonProcessorNode()
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+
+    try:
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+
     node.destroy_node()
-    rclpy.shutdown()
 
 if __name__ == '__main__':
     main()
