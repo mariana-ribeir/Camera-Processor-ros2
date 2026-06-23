@@ -24,6 +24,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export in FP16.",
     )
     parser.add_argument(
+        "--format",
+        type=str,
+        default="engine",
+        choices=["engine", "onnx", "torchscript"],
+        help="Export format: 'engine'(TensorRT), 'onnx' or 'torchscript'.",
+    )
+    parser.add_argument(
         "--device",
         type=str,
         default="auto",
@@ -58,24 +65,29 @@ def main() -> int:
     if args.device == "auto":
         args.device = "0" if torch.cuda.is_available() else "cpu"
 
-    if args.device == "cpu":
+    # Validate device/format combos
+    if args.format == "engine" and args.device == "cpu":
         print("ERROR: TensorRT (.engine) export needs CUDA/TensorRT. No CUDA device was selected.")
         print("Tip: run this script in a machine/container with NVIDIA GPU and CUDA enabled.")
         return 1
 
-    print("Exporting to TensorRT engine...")
-    print(f"Settings -> imgsz={args.imgsz}, half={args.half}, device={args.device}")
+    print(f"Exporting model to format='{args.format}' with settings -> imgsz={args.imgsz}, half={args.half}, device={args.device}")
 
     try:
         exported = model.export(
-            format="engine",
+            format=args.format,
             imgsz=args.imgsz,
             half=args.half,
             device=args.device,
         )
     except Exception as exc:
         print("ERROR: export failed.")
-        print("TensorRT export usually requires NVIDIA GPU, CUDA, TensorRT, and a compatible PyTorch/Ultralytics setup.")
+        if args.format == "engine":
+            print("TensorRT export usually requires NVIDIA GPU, CUDA, TensorRT, and a compatible PyTorch/Ultralytics setup.")
+        elif args.format == "onnx":
+            print("ONNX export may require a compatible Ultralytics version and proper image size. Also verify PyTorch/Ultralytics install.")
+        else:
+            print("TorchScript export may require matching PyTorch versions.")
         print(f"Details: {exc}")
         return 1
 
