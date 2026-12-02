@@ -8,12 +8,12 @@ from std_msgs.msg import Bool
 from cv_bridge import CvBridge
 from ament_index_python.packages import get_package_share_directory
 from rclpy.executors import MultiThreadedExecutor
-from ultralytics import YOLO
 from camera_interfaces.msg import PersonDetection, PersonDetectionArray
 
 from camera_processor.helpers.person_detector import (
     person_process_frame,
 )
+from camera_processor.helpers.yolo_backend import load_yolo_model
 
 """
 ROS2 Node for real-time human detection and tracking.
@@ -34,7 +34,7 @@ Parameters:
     show_gui (bool): If True, publishes the annotated visualization frame.
 
 Attributes:
-    model (YOLO): YOLO ONNX model used as a person detector.
+    model: YOLO using ONNX Runtime locally or TensorRT on Jetson.
     bridge (CvBridge): Utility for ROS-to-OpenCV image conversion.
     last_frame (ndarray): The most recent frame stored for the processing timer.
     detections_pub (rclpy.Publisher): Publisher for the structured detection data.
@@ -60,20 +60,9 @@ class PersonProcessorNode(Node):
         pkg_share = get_package_share_directory('camera_processor')
         model_path = os.path.join(pkg_share, 'models', 'yolo26n-pose.onnx')
 
-        # load the model
-        self.get_logger().info(f"Loading YOLO Pose ONNX model from {model_path}...")
-        self.model = YOLO(model_path, task='pose')
-        
-        # Try to move to GPU if available
-        try:
-            import torch
-            if torch.cuda.is_available():
-                self.get_logger().info("CUDA detected! Switching YOLO to GPU...")
-                self.model.to('cuda')
-            else:
-                self.get_logger().warning("CUDA NOT detected. Running on CPU (slow).")
-        except Exception as e:
-            self.get_logger().error(f"Error checking CUDA: {e}")
+        self.get_logger().info(f"Loading YOLO pose model from {model_path}...")
+        self.model = load_yolo_model(model_path, task='pose')
+        self.get_logger().info(f"YOLO backend: {self.model.backend_name}")
 
         #publishers for detection and count
         self.detected_pub = self.create_publisher(Bool, 'person/detected', 10)

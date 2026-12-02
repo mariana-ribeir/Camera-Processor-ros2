@@ -2,8 +2,16 @@
 
 El entorno Python aislado esta en `~/.venvs/camera-processor-native`.
 Usa Python 3.12 con acceso a los paquetes ROS 2 Jazzy del sistema.
-PyTorch y ONNX Runtime se ejecutan en CPU; esta instalacion no habilita CUDA.
-Docker no interviene ni se han sustituido los controladores de NVIDIA.
+PyTorch y ONNX Runtime siguen siendo CPU-only; los nodos YOLO usan TensorRT
+con los motores FP16 guardados en `.cache/tensorrt`. No se necesita un build
+CUDA de PyTorch. Docker no interviene ni se han sustituido los controladores
+de NVIDIA.
+
+En Windows y otros equipos que no sean Jetson, los nodos seleccionan ONNX
+Runtime en CPU. En Jetson detectan el sistema automaticamente y requieren el
+motor `.engine` correspondiente en `.cache/tensorrt`; si falta, el nodo da un
+error claro en lugar de cambiar silenciosamente a CPU. `run_native.sh` define
+`CAMERA_TENSORRT_ENGINE_DIR` para esa carpeta.
 
 ## Iniciar
 
@@ -53,7 +61,10 @@ Usa `CAMERA_SOURCE=video` para volver a `OBRA1.mp4`. El valor
 predeterminado es `video`, para conservar el comportamiento existente.
 `CAMERA_DEVICE` solo se usa con `CAMERA_SOURCE=camera`. Reinicia el launch
 para que tome cualquier cambio de `.env`.
-El nodo publica hasta 4 FPS (un frame cada 0.25 segundos); la frecuencia
+Con `CAMERA_SOURCE=video`, `CAMERA_VIDEO_PATH` permite elegir otro archivo:
+un nombre como `TEST1.mp4` se busca en `camera/data`; tambien acepta una ruta
+absoluta. Si no se define, se conserva `OBRA1.mp4`.
+El nodo publica hasta 8 FPS (un frame cada 0.125 segundos); la frecuencia
 real puede ser menor si la captura o el procesamiento no alcanzan ese ritmo.
 
 El script carga el `.env` local (debe tener finales de linea Linux) y adapta

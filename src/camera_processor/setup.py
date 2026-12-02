@@ -9,6 +9,7 @@ def package_data_files(source_dir, install_base):
     """Collect files recursively, preserving the directory structure."""
     data = []
     for root, _, files in os.walk(source_dir):
+        files = [name for name in files if not name.endswith('.engine')]
         if not files:
             continue
         relative = os.path.relpath(root, source_dir)

@@ -32,6 +32,16 @@ def resolve_capture_source(camera_source, video_path, camera_device):
     )
 
 
+def resolve_video_path(video_path, data_dir):
+    configured_path = str(video_path or '').strip()
+    if not configured_path:
+        configured_path = 'OBRA1.mp4'
+    configured_path = os.path.expanduser(configured_path)
+    if os.path.isabs(configured_path):
+        return configured_path
+    return os.path.join(data_dir, configured_path)
+
+
 class CameraSimulator(Node):
     def __init__(self, video_path, rotate_video=False):
         super().__init__('camera_simulator')
@@ -55,8 +65,8 @@ class CameraSimulator(Node):
         )
 
         self.publisher_ = self.create_publisher(Image, '/camera/image_raw', 1)
-        # Publica a un maximo de 4 FPS.
-        self.timer = self.create_timer(0.25, self.timer_callback)
+        # Publica a un maximo de 8 FPS.
+        self.timer = self.create_timer(0.125, self.timer_callback)
         self.bridge = CvBridge()
 
         if self.camera_source == 'camera':
@@ -106,7 +116,7 @@ def main(args=None):
     #Define the name of the folder of videos data
     pkg_share = get_package_share_directory('camera')
     data_dir = os.path.join(pkg_share, 'data')
-    video=os.path.join(data_dir, 'OBRA1.mp4')
+    video = resolve_video_path(os.getenv('CAMERA_VIDEO_PATH'), data_dir)
 
     # Flag to rotate the video 90 degrees clockwise
     rotate_video = False

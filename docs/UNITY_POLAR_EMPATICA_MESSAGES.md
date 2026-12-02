@@ -112,4 +112,5 @@ Correspondencia entre clústeres y etiquetas:
 | 0, 5 | `Deep Sleep` |
 | 1 | `Awakening` |
 | 2, 6, 7 | `Work / Concentration` |
-| 3, 4, 8 | `Physical Activity` |
+| 3, 4 | `Physical Activity` |
+| 8 | `Intense Physical Activity` |
