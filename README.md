@@ -1,216 +1,115 @@
-# ROS2 Camera Processor Package
+# ROS 2 Camera Processor
 
-This ROS2 package simulates a camera using a video file and publishes frames as ROS2 image messages.
-It includes multiple processing nodes for perception tasks such as person detection, pose estimation, and color detection.
+A ROS 2 Jazzy workspace for processing camera video and wearable-sensor data. It can publish camera frames, detect people, estimate poses with YOLO and heuristic methods, detect colors, and combine Empatica and Polar H10 data.
 
-## Features
+## What is included
 
-- Simulates a camera from a video file (`walk_people.mp4` or any `.mp4` video)
-- Publishes frames to the `/camera/image_raw` topic
-- Modular perception system:
-  - Person detection
-  - Pose estimation (AI + heuristic)
-  - Color detection
-- Web-based visualization using `web_video_server`
+- **Camera pipeline:** reads the bundled `OBRA1.mp4` video by default, or a live camera, and publishes `/camera/image_raw`.
+- **Perception:** color detection, person detection, AI pose estimation, heuristic pose estimation, and combined pose output.
+- **Empatica GMM monitor:** reads configured biomarker data from S3 and publishes predictions.
+- **Polar H10 monitor:** receives BLE bridge or Android data and publishes fatigue estimates.
+- **ROS tools:** optional web video streaming, Unity ROS-TCP endpoint, and rosbag recording.
 
-## Workflow with Docker
+The repository includes the example videos and runtime model files. TensorRT engines for native Jetson inference are generated on the Jetson and are not committed.
 
-This project uses Docker to ensure a consistent ROS2 Jazzy environment across all machines.
+## Requirements
 
-### 1. Prerequisites
-- Docker Desktop (WSL option)
-- Visual Studio Code (VS Code)
-- VS Code Extension: Dev Containers
-- Web browser for visualizing topics
+- Git
+- Docker Desktop with Docker Compose (recommended for Windows and desktop development)
+- For the VS Code workflow: Visual Studio Code and the **Dev Containers** extension
 
+For native Jetson setup, see [Jetson native guide](./docs/JETSON_NATIVE.md).
 
-### 2. Launching the Environment
+## Quick start with Docker Compose
 
-You can use Docker Compose for easier execution, or proceed with Dev Containers in VS Code.
+Clone the repository and enter its folder:
 
-#### Option A: Using Docker Compose (Recommended for manual execution)
+```bash
+git clone https://github.com/mariana-ribeir/Camera-Processor-ros2.git
+cd Camera-Processor-ros2
+```
 
-1. **Build and run the container:**
-   ```bash
-   docker-compose up --build
-   ```
+Create a local `.env` from the safe template, if you do not already have one:
 
-2. **Access the container:**
-   ```bash
-   docker exec -it camera_processor_ws bash
-   ```
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
 
-3. **Inside the container, build the workspace if necessary:**
-   ```bash
-   cd /workspaces/ros2_ws
-   source /opt/ros/jazzy/setup.bash
-   colcon build
-   source install/setup.bash
-   ```
+On Linux or macOS, use `test -f .env || cp .env.example .env`. The camera can run with the default video without AWS credentials. To use the Empatica monitor, replace the AWS, S3, and participant placeholders in `.env`; keep real credentials in `.env`, which is ignored by Git. For Polar H10, configure the input mode and follow the [Polar quickstart](./docs/POLAR_QUICKSTART.md).
 
-#### Option B: Using Dev Containers in VS Code
+| Use | Settings to configure |
+|---|---|
+| Camera | `CAMERA_SOURCE=video` uses the bundled video; use `camera` for a live camera and set `CAMERA_DEVICE` if needed. |
+| Empatica | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `S3_BUCKET`, `S3_PREFIX`, and `PARTICIPANT_ID`. The GMM model bundle is included; override `GMM_MODEL_PATH` only if using another bundle. |
+| Polar H10 | `POLAR_INPUT_MODE` selects `bridge` or `android`; set `POLAR_MODELS` and, for the bridge, the sensor address and pairing variables. See the [Polar quickstart](./docs/POLAR_QUICKSTART.md). |
+| Recording | Set `POLAR_ROSBAG_ENABLED=true` to record configured ROS topics; `POLAR_ROSBAG_CAMERA_IMAGE_RAW_ENABLED=true` also records raw camera frames. |
 
-You don't need to run Docker commands manually. VS Code will handle the container setup automatically:
+Build and start the container:
 
-1.  **Clone the Repository:** Clone this repository to your local system.
-3.  **Open in VS Code:** Open the root project folder (`/ros2_ws`) in VS Code.
-4.  **Launch the Container:** When the VS Code notification appears asking **"Reopen in Container?"**, click it.
-    * (If the notification doesn't appear, press Ctrl+Shift+P (or Cmd+Shift+P) and run the Dev Containers: Reopen in Container command).
-    
-VS Code will build the image and launch a Linux container where your source code is mounted, with all ROS 2 dependencies preconfigured in `Dockerfile`.
+```bash
+docker-compose up -d --build
+```
 
-### 4. ROS 2 Development Workflow
+On a desktop, this Docker workflow runs YOLO inference with ONNX Runtime on the CPU. It does not need a Jetson, CUDA, or prebuilt TensorRT engines.
 
-All commands must be run inside the VS Code Integrated Terminal (which is already inside the Linux container).
+Build the ROS workspace in the mounted project:
 
-To test if ROS2 is currently installed:
+```bash
+docker exec camera_processor_ws bash -lc "source /opt/ros/jazzy/setup.bash && cd /workspaces/ros2_ws && colcon build"
+```
+
+Start the full pipeline without GUI:
+
+```bash
+docker exec -it camera_processor_ws bash -lc "source /opt/ros/jazzy/setup.bash && source /workspaces/ros2_ws/install/setup.bash && ros2 launch camera_processor launch_nogui.py"
+```
+
+This launch includes the camera, perception nodes, Empatica and Polar monitors, and the ROS-TCP endpoint. The sensor monitors need their corresponding AWS or Polar configuration; see the guides below. To stop the launch, press **Ctrl+C**. Then stop the container with `docker-compose down`.
+
+### Launch options
+
+| Launch file | What it starts |
+|---|---|
+| `launch_nogui.py` | Full camera and sensor pipeline without GUI windows or web video server |
+| `launch.py` | Full pipeline with GUI windows and the web video server on port `8080` |
+| `launch_gmm.py` | Empatica and Polar monitors only; no camera or perception nodes |
+
+For example, to start the GUI launch instead, replace `launch_nogui.py` in the command above with `launch.py`. Then open `http://localhost:8080/stream?topic=/camera/image_raw` in a browser.
+
+On Windows, the project also provides convenience scripts:
+
+```powershell
+.\run_system.ps1          # Full pipeline, no GUI
+.\run_system.ps1 -Gui     # Full pipeline with GUI and web video
+.\run_system.ps1 -GMM     # Empatica and Polar monitors only
+.\stop_system.ps1
+```
+
+If rosbag recording is enabled, use `.\stop_system.ps1` on Windows to let ROS close the recording cleanly.
+
+## Run in VS Code Dev Containers
+
+1. Clone the repository and open its root folder in VS Code.
+2. Select **Reopen in Container** when prompted, or run **Dev Containers: Reopen in Container** from the Command Palette.
+
+The container uses the repository's Docker Compose service and builds the ROS workspace when it is first created. After opening the container, start a launch file from the integrated terminal using the commands above, omitting the `docker exec` prefix.
+
+## Check topics
+
+In another terminal attached to the container:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-ros2 --help
-ros2 doctor
-```
-
-To build the workspace:
-(When you make changes to Python or C++ files, recompile using the terminal)
-
-```bash
-cd /workspaces/ros2_ws
-colcon build
-source install/setup.bash
-```
-
-## Usage
-
-Run the camera simulator:
-```bash
-ros2 run camera camera_simulator
-```
-
-The node will publish frames from the video to the `/camera/image_raw` topic, you can check the topic:
-
-```bash
+source /workspaces/ros2_ws/install/setup.bash
 ros2 topic list
-ros2 topic info /camera/image_raw
+ros2 topic echo /person/detected
+ros2 topic echo /pose/detected
 ```
 
-To visualize the image view, or in this case the video view:
-```bash
-ros2 run rqt_image_view rqt_image_view
-```
-
-## Launch File
-
-The system can be started using a ROS2 launch file that initializes all nodes:
-- camera_simulator
-- person_processor
-- ai_pose
-- heuristic_pose
-- pose_processor
-- empatica_gmm_monitor
-- polarh10_monitor
-- web_video_server
-
-```bash
-ros2 launch camera_processor your_launch_file.py
-```
-
-
-## Web Visualization 
-
-The `web_video_server` allows you to view image topics in your browser.
-
-Open in browser:
-
-```
-http://localhost:8080/stream?topic=/camera/image_raw
-```
-
-You can also visualize processed topics such as:
-- /color/frame_processed
-- /person/detected
-- /pose/ia/detected
-- /pose/heuristic/detected
-- /pose/detected
-
-## Empatica GMM Monitor
-
-The independent `empatica_gmm_monitor` node checks the configured S3 prefix every 60 seconds, loads the newest day of digital biomarkers, applies the notebook's preprocessing and trained scaler/PCA/GMM bundle, and publishes only timestamps not previously published. Its first run records the existing valid rows as a baseline; later rows are published in batches on `/empatica/gmm/predictions`. The state file stores timestamps only for the active S3 date and drops the previous day's timestamps when a new date is detected.
-
-Before launching, configure AWS and the participant in a root `.env` file (start from `.env.example`) and place the trusted `gmm_model.pkl` bundle at `src/camera_processor/models/gmm_model.pkl`, or set `GMM_MODEL_PATH`. The bundle must contain `model`, `scaler`, `pca`, `features`, and `use_pca`. Do not commit AWS credentials or an untrusted pickle file.
-
-Each `camera_interfaces/msg/EmpaticaPrediction` contains the Unix timestamp in milliseconds, ISO timestamp, cluster ID (0-8), notebook class label, and maximum cluster probability. The array message groups all newly available predictions from one poll:
-
-```bash
-ros2 topic echo /empatica/gmm/predictions
-```
-
-Every S3 poll also publishes a `camera_interfaces/msg/EmpaticaQueryStatus` on `/empatica/gmm/status`. Its `status` is `error`, `no_data`, `no_new_data`, `new_data`, or `baseline`; `row_count` and `detail` report the outcome. Monitor it with `ros2 topic echo /empatica/gmm/status`.
-
-The node is included in both `launch.py` and `launch_nogui.py` and does not subscribe to the camera pipeline.
-
-## Polar H10 Fatigue Monitor
-
-For concise PC and Jetson setup steps, see [POLAR_QUICKSTART.md](./docs/POLAR_QUICKSTART.md).
-
-The `polarh10_monitor` node connects to a Polar H10 chest strap over Bluetooth (BLE), receives HR/R-R and ECG (130 Hz via the Polar PMD service), reproduces the training preprocessing in 60-second windows, and estimates fatigue with 1-4 ONNX models. It is included in `launch.py`, `launch_nogui.py` and `launch_gmm.py`.
-
-The node supports simultaneous Android sessions and up to two concurrent Polar BLE bridge connections. Each identified connection sends the worker name and Polar BLE ID; buffers, inference history, logs and baselines are separated by that pair. The app asks the user to select a sensor if it finds multiple H10s nearby.
-
-**Baseline:** all input modes use the same persistent `/workspaces/ros2_ws/.cache/polar_baselines` directory by default (override with `POLAR_BASELINE_DIR`). Identified bridge and Android sessions load their file by participant name and readable Polar ID. Older bridge clients without identity fields continue using the configured legacy subject. If a baseline file is missing, the first **15 valid 60 s windows** build it; no predictions are published during calibration. Set `recalibrate:=true` to replace a baseline; it is only overwritten after 15 new windows complete.
-
-**Raw data CSV:** each accepted connection writes a separate timestamped file under `/workspaces/ros2_ws/.cache/polar_logs` by default. Identified bridge and Android file names and rows include the participant name and Polar ID; the CSV columns are `UNIX Timestamp,ECG,HR,RR,Marker,Participant Name,Polar Device ID`. Older bridge clients without identity fields use the configured legacy subject. ECG is in mV, HR in bpm and RR in ms. HR and R-R values are associated with the nearest ECG sample; values without a nearby ECG sample are retained in their own timestamped row. The file is flushed during the session and closed on disconnect. On Windows and Jetson, the bind-mounted files appear under `<project folder>\.cache\polar_logs` and `~/camera-processor-ros2/.cache/polar_logs`, respectively. Override the container directory with `POLAR_LOG_DIR`.
-
-**ROS topic recording:** set `POLAR_ROSBAG_ENABLED=true` in the root `.env` before starting the system to record all `/polar/fatigue/*` inference topics, `/empatica/gmm/predictions`, `/empatica/gmm/status`, `/person/detected`, `/person/detections`, `/pose/ia/detected`, `/pose/heuristic/detected` and `/pose/detected` together in one timestamped rosbag2 under `.cache/rosbags`. Run the full camera launch (`launch.py`, or `launch_nogui.py`) for person and pose topics; `launch_gmm.py` only starts Empatica and Polar. Topics are recorded when their publishers emit messages. Set the option to `false` (the default) to disable recording. The rosbag starts and stops with the selected ROS launch; raw HR, RR and ECG continue to be saved separately as session CSV files.
-
-**How to run on Windows with Docker Desktop:** the ROS node, calibration, ONNX models and ROS publishers run inside Docker. Since Docker Desktop does not directly expose Windows' built-in Bluetooth adapter to Linux containers, the BLE bridge runs on Windows and opens one TCP connection per Polar (up to two simultaneously). It forwards HR/R-R, ECG, participant name and BLE ID over the localhost TCP port; inference and ROS publishing remain in Docker.
-
-1. Rebuild and start the container, then launch the GMM pipeline (which also starts `polarh10_monitor`):
-
-   ```powershell
-   docker-compose up -d --build
-   docker exec camera_processor_ws bash -lc "source /opt/ros/jazzy/setup.bash && source /workspaces/ros2_ws/install/setup.bash && ros2 launch camera_processor launch_gmm.py"
-   ```
-
-2. In a separate Windows PowerShell terminal, create a Python environment for this project, install its BLE dependency from the project requirements file, and start the bridge from the repository root:
-
-   ```powershell
-   cd "C:\Users\Carlo\Desktop\Camera-Processor-ros2"
-   py -3.10 -m venv .venv-polar
-   .\.venv-polar\Scripts\python.exe -m pip install -r .\requirements-ble.txt
-   .\.venv-polar\Scripts\python.exe .\scripts\polar_h10_tcp_bridge.py --device both
-   ```
-
-   Leave both the Docker launch and bridge running. The bridge reconnects if the ROS node restarts. Stop it with Ctrl+C. The TCP port is published only on `127.0.0.1:8765`; it is not exposed to the LAN.
-
-The bridge needs Python 3.9 or newer and Bleak 1.x for Windows' pre-connection pairing support. The Python launcher command above uses Python 3.10; if that version is not installed, install Python 3.10 or newer first.
-
-**Input mode and bridge selection:** set `POLAR_INPUT_MODE=android` to receive phone streams, or `POLAR_INPUT_MODE=bridge` to receive the Python BLE bridge. The phone mode supports simultaneous app connections. In bridge mode, `POLAR_DEVICE=polar1`, `polar2` or `both` selects one or both configured sensors; `POLAR1_ADDRESS` and `POLAR2_ADDRESS` hold their BLE addresses, with optional `POLAR1_PAIR`/`POLAR2_PAIR` pairing flags. Bridge identities are fixed as `POLAR1` and `POLAR2`; the same labels are used for their baseline and log filenames. `POLAR_DEVICE` is ignored in phone mode. You can override the selection for one run with `--device polar1`, `--device polar2` or `--device both`.
-
-**Parameters:**
-
-| Parameter | Default | Description |
-|---|---|---|
-| `subject` | `POLAR1` | Fallback identity for older bridge clients without identity fields |
-| `recalibrate` | `false` | Discard the existing baseline and record 15 new windows |
-| `models` | `[logistic_regression, random_forest, svm, xgboost]` | Subset of 1-4 models to run |
-| `models_root` | `<package_share>/models/polar` | Folder with the `LOGISTIC_REGRESSION`, `RANDOM_FOREST`, `SVM`, `XGBOOST` model dirs |
-| `baseline_dir` | `/workspaces/ros2_ws/.cache/polar_baselines` in Docker | Single persistent folder where all bridge and Android baseline CSVs are read/written |
-| `polar_log_dir` | `/workspaces/ros2_ws/.cache/polar_logs` in Docker | Folder for raw ECG/HR/R-R CSV files, one per connection |
-| `tcp_host` | `0.0.0.0` | Address on which the ROS node accepts bridge and Android TCP sessions |
-| `tcp_port` | `8765` | TCP port for BLE bridge and Android sessions |
-
-**Model selection:** set `POLAR_MODELS` in the root `.env` file as a comma-separated list. For example, `POLAR_MODELS=svm,xgboost` runs only those two models; `POLAR_MODELS=random_forest` runs only Random Forest. Valid names are `logistic_regression`, `random_forest`, `svm` and `xgboost`. Restart the system (`.\run_system.ps1 -GMM`) for the node to load the selection. Models cannot be changed while the node is running.
-
-**Topics:** each model publishes `camera_interfaces/msg/FatiguePrediction` on its own topic: `/polar/fatigue/logistic_regression`, `/polar/fatigue/random_forest`, `/polar/fatigue/svm` and `/polar/fatigue/xgboost`. The message carries the session subject, participant name, Polar ID, model name, predicted label (`Low`, `Medium`, `High`), the three class probabilities, the number of imputed features and the temporal history size. Rebuild the ROS workspace and Docker image after changing the message definition.
-
-```bash
-ros2 topic echo /polar/fatigue/xgboost
-```
-
-**Requirements:** the H10 must be worn (skin contact) and not connected to another app. Install `bleak` in the Windows Python environment and run the bridge as described above. Docker runs Polar inference from ONNX models and imputer medians stored in their metadata; the `.joblib` training artifacts are not loaded at runtime. These outputs are model estimates, not a medical evaluation.
+Other useful topics include `/camera/image_raw`, `/empatica/gmm/predictions`, `/empatica/gmm/status`, and `/polar/fatigue/xgboost`.
 
 ## Architecture Summary
+
 ```text
                                         +--------------------+        +---------------------------+   +---------------------------+
                                         |   Camera Node      |        | Empatica GMM Monitor      |   | Polar H10 Monitor         |
@@ -226,7 +125,7 @@ ros2 topic echo /polar/fatigue/xgboost
 | Color Processor           | | Person Processor |          |
 | (color_processor)         | | (person_processor)|         |
 +---------------------------+ +------------------+          |
-| /color/frame_processed    | | person/detected  |          |
+| /color/processed_image    | | person/detected  |          |
 | /color/red_detected       | | person/detections|          |
 +---------------------------+ +------------------+          |
                                     |                       |
@@ -243,7 +142,7 @@ ros2 topic echo /polar/fatigue/xgboost
                +------------------+                               +-------------------------+
                           ^                                                    ^
                           |                                                    |
-                          +-------------------- person/detected ---------------+
+                          +-------------------- person/detections -------------+
                                                      |
                                                      v
                                             +------------------+
@@ -254,108 +153,140 @@ ros2 topic echo /polar/fatigue/xgboost
                                             +------------------+
 ```
 
-**Data Flow:**
-- `camera_simulator` publishes images to `/camera/image_raw`.
+### Data flow and topics
 
-- The following nodes subscribe independently to the camera stream:
-  - `color_processor`
-  - `person_processor`
-  - `ai_pose`
-  - `heuristic_pose`
+`ai_pose` and `heuristic_pose` use both the camera image and person detections. `pose_processor` combines their pose outputs. `color_processor` subscribes to `/camera/image_raw` but is not part of the three launch files; run it separately while the camera pipeline is active:
 
-- Each node processes the incoming data and publishes its own results:
-  - `color_processor` → `/color/frame_processed`, `/color/red_detected`
-  - `person_processor` → `person/detected`, `person/count`
-  - `ai_pose` → `pose/ia/detected`
-  - `heuristic_pose` → `pose/heuristic/detected`
+```bash
+ros2 run camera_processor color_processor
+```
 
-- The `ai_pose` and `heuristic_pose` nodes use two inputs:
-  - `/camera/image_raw` (raw frames)
-  - `person/detected` (person detections)
+| Topic | Message type | Publisher / purpose |
+|---|---|---|
+| `/camera/image_raw` | `sensor_msgs/msg/Image` | Camera frames |
+| `/person/detected` | `std_msgs/msg/Bool` | Whether a person was detected |
+| `/person/detections` | `camera_interfaces/msg/PersonDetectionArray` | Person bounding boxes and IDs |
+| `/pose/ia/detected` | `camera_interfaces/msg/PoseDetectionArray` | YOLO pose results |
+| `/pose/heuristic/detected` | `camera_interfaces/msg/PoseDetectionArray` | Heuristic pose results |
+| `/pose/detected` | `camera_interfaces/msg/PoseDetectionArray` | Combined pose output |
+| `/color/red_detected` | `std_msgs/msg/Bool` | Red-color detection; requires the standalone color node |
+| `/empatica/gmm/predictions` | `camera_interfaces/msg/EmpaticaPredictionArray` | New Empatica GMM predictions |
+| `/empatica/gmm/status` | `camera_interfaces/msg/EmpaticaQueryStatus` | S3 poll and processing status |
+| `/polar/fatigue/logistic_regression` | `camera_interfaces/msg/FatiguePrediction` | Polar fatigue prediction |
+| `/polar/fatigue/random_forest` | `camera_interfaces/msg/FatiguePrediction` | Polar fatigue prediction |
+| `/polar/fatigue/svm` | `camera_interfaces/msg/FatiguePrediction` | Polar fatigue prediction |
+| `/polar/fatigue/xgboost` | `camera_interfaces/msg/FatiguePrediction` | Polar fatigue prediction |
 
-  This allows pose estimation to be guided by detected persons while still using the full image.
+The Polar topics depend on the selected `POLAR_MODELS`. Image topics such as `/person/processed_image` and `/pose/ia/processed_image` are only published when the corresponding node runs with `show_gui:=true`.
 
-- The `pose_processor` node:
-  - Subscribes to both `pose/ia/detected` and `pose/heuristic/detected`
-  - Combines the results
-  - Publishes the final output to `pose/detected`
+## Wearable data
 
-- `empatica_gmm_monitor` polls the configured S3 bucket for the participant's
-  biomarker CSVs, preprocesses new rows, runs the scaler/PCA/GMM pipeline, and
-  publishes predictions and query status. It does not connect directly to the
-  watch.
-- `polarh10_monitor` receives HR/R-R and ECG from the BLE bridge over TCP,
-  records each connection to a CSV, processes signal windows, and publishes
-  fatigue predictions. It accepts concurrent identified connections from
-  Android phones and up to two Polar BLE bridge profiles.
+### Empatica
 
-| Package                     | Node Name         | Purpose                                                               |
-| --------------------------- | ----------------- | --------------------------------------------------------------------- |
-| `camera`                    | `camera_simulator`| Publishes raw video frames                                            | 
-| `camera-processor`          | `color_processor` | Processes frames to detect colors and publish results                 |
-|                             | `person_processor`| Processes frames to detect people and publish results                 |
-|                             | `heuristic_pose`  | Processes frames to detect poses using heuristics and publish results |
-|                             | `ai_pose`         | Processes frames to detect poses using AI and publish results         |
-|                             | `pose_processor`  | Combines AI and heuristic detections to publish final results         |
-|                             | `empatica_gmm_monitor` | Reads Empatica biomarker CSVs from S3 and publishes GMM predictions |
-|                             | `polarh10_monitor` | Receives Polar data over TCP, logs CSV, and publishes fatigue predictions |
+`empatica_gmm_monitor` does not connect directly to the watch: it polls the configured S3 bucket and participant prefix every 60 seconds for Empatica digital-biomarker data. On its first poll for a date, it records existing valid timestamps as a baseline and does not publish those old rows. Later polls publish only newly available rows; the state file tracks processed timestamps for the active date.
 
-### Relationship between Pose Nodes
+Each item in `/empatica/gmm/predictions` contains the source timestamp in Unix milliseconds and UTC ISO format, the GMM cluster, its label, and the maximum cluster probability. `/empatica/gmm/status` reports `baseline`, `new_data`, `no_new_data`, `no_data`, or `error`. The state file tracks timestamps for the active S3 date and resets when a new date is processed. Configure AWS/S3 access in `.env`; the GMM bundle is included in the repository.
 
-The `heuristic_pose` and `ai_pose` nodes subscribe to multiple inputs:
+### Polar H10
 
-- `/camera/image_raw`: raw image frames
-- `person/detected`: detected persons
+Polar input can come from the Android app or the Python BLE bridge. The monitor receives ECG (130 Hz), heart rate (HR), and beat-to-beat intervals (RR). It writes each connection to a CSV under `.cache/polar_logs` by default; ECG is stored in mV, HR in bpm, and RR in ms. The CSV also records the timestamp, participant name, and Polar device ID.
 
-- `heuristic_pose`: Uses heuristic algorithms to detect human poses.
-- `ai_pose`: Uses an AI model (YOLO) to detect poses.
+HR and RR values are associated with the nearest ECG sample; values without a nearby ECG sample are kept in their own timestamped row. `Marker` is currently empty because no marker source is connected. The Android app supports multiple identified sessions; the BLE bridge supports up to two configured H10 profiles.
 
-Each node publishes its results to:
-- `pose/heuristic/detected`
-- `pose/ia/detected`
+Fatigue inference uses 60-second windows. A missing personal baseline is calibrated from the first 15 valid windows, so no predictions are published during that calibration period. Baselines are kept separately for each participant/H10 identity. After calibration, each selected model publishes on its own `/polar/fatigue/<model>` topic. The prediction includes the estimated class (`Low`, `Medium`, or `High`), class probabilities, model and participant/device identity.
 
-The `pose_processor` node acts as an aggregator:
-- Subscribes to both pose topics
-- Combines or compares the detections
-- Publishes the final result to `pose/detected`
+For BLE pairing, Android setup, calibration, CSV details, and message fields, see the [Polar quickstart](./docs/POLAR_QUICKSTART.md) and [Unity message reference](./docs/UNITY_POLAR_EMPATICA_MESSAGES.md).
 
-The `pose_processor` does not receive image data directly.
+## Run natively on a Jetson (without Docker)
 
+The documented target is the **Jetson AGX Orin Developer Kit with JetPack 7.2.2**. This JetPack release is based on Ubuntu 24.04 and includes TensorRT 11.4.1. ROS 2 Jazzy packages are available for Ubuntu 24.04 ARM64; install ROS 2 from the [official Jazzy instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html). See NVIDIA's [JetPack 7.2.2 release notes](https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2.2).
 
-<!--
-## Current Stage: Early
+### One-time setup on a fresh Jetson
 
-Currently this project is in **Early Stage**, it's like the initial phase, understanding the big problem by dividing it into some small problems.
+Install JetPack 7.2.2 first, then install ROS 2 Jazzy by following the [official Ubuntu instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html). With the ROS apt repository configured, install the packages used by the workspace and its launches:
 
+```bash
+sudo apt update
+sudo apt install -y \
+  ros-jazzy-ros-base \
+  ros-jazzy-vision-opencv \
+  ros-jazzy-rosbag2 \
+  ros-jazzy-rqt-image-view \
+  ros-jazzy-web-video-server \
+  ros-dev-tools \
+  build-essential \
+  python3-venv \
+  python3-pip
+```
 
-- ✔️ Camera Node
-    -  ✔️ Publishes raw video frames to `/camera/image_raw` 
-- ✔️ Camera Processor 
-    - ✔️ Color Processor Node
-        -  ✔️ Subscribes to `/camera/image_raw` 
-        -  ✔️ Publishes real frames
-        -  ✔️ Processes frames to detect red objects
-        -  ✔️ Publishes processed frames 
-        -  ✔️ Publishes boolean red detection to `color/red_detected`
-    - ✔️ Person Processor Node
-       - ✔️ Subscribes to `/camera/image_raw` 
-       - ✔️ Processes frames to detect people 
-       - ✔️ Publishes boolean person detected `/person_detected`
-       - ✔️ Publishes person count `/count_person`
-    - ✔️ Person Pose Processor Node
-       - ✔️ Subscribes to `/camera/image_raw` 
-       - ✔️ Processes frames for person poses 
-       - ✔️ Publishes string person pose detected `/pose_detected`
-    - ✔️ Heuristic Pose Node
-       - ✔️ Subscribes to `/camera/image_raw`
-       - ✔️ Processes frames to detect poses using heuristics
-       - ✔️ Publishes pose detections to `pose/heuristic/detected`
-    - ✔️ IA Pose Node
-       - ✔️ Subscribes to `/camera/image_raw`
-       - ✔️ Processes frames to detect poses using AI (YOLO)
-       - ✔️ Publishes pose detections to `pose/ia/detected`
+Initialize `rosdep` once per device, then resolve the ROS dependencies from the repository:
 
-## Final Stage
+```bash
+source /opt/ros/jazzy/setup.bash
+sudo rosdep init
+rosdep update
+cd ~/camera-processor-ros2
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
+```
 
-At the end of the project it should be possible to identify a human in the video near the robot that is also present in the video and tell the robot to stop moving to keep the human safe.
--->
+If `rosdep` was already initialized on this device, skip `sudo rosdep init`.
+
+Create the Python 3.12 virtual environment at the path expected by `run_native.sh`. `--system-site-packages` is required so it can also use the ROS and TensorRT Python modules installed by JetPack:
+
+```bash
+mkdir -p ~/.venvs
+python3 -m venv --system-site-packages ~/.venvs/camera-processor-native
+source ~/.venvs/camera-processor-native/bin/activate
+python -m pip install --upgrade pip setuptools
+```
+
+Install `torch` and `torchvision` into this environment using Python 3.12 ARM64 wheels compatible with JetPack 7.2.2; check NVIDIA's [Jetson compatibility information](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform-release-notes/pytorch-jetson-rel.html) for the available build. The native pipeline uses PyTorch on CPU and TensorRT for GPU inference, so a CUDA-enabled PyTorch build is not required. The exact PyTorch wheel is not pinned by this project.
+
+Then install the remaining Python runtime dependencies:
+
+```bash
+python -m pip install \
+  "numpy<2.0.0" \
+  "opencv-python==4.10.0.84" \
+  onnx onnxruntime ultralytics scipy \
+  "scikit-learn==1.6.1" \
+  boto3 "pandas<3.0.0" antropy
+```
+
+The native launcher expects this environment at `~/.venvs/camera-processor-native` and a workspace built into `install-native`.
+
+From the repository root on the Jetson, configure `.env` as needed, then build both TensorRT FP16 engines locally. Do not copy engines from another Jetson; they are specific to the device and TensorRT version.
+
+```bash
+mkdir -p .cache/tensorrt
+trtexec \
+  --onnx=src/camera_processor/models/best.onnx \
+  --saveEngine=.cache/tensorrt/best_fp16.engine \
+  --fp16
+trtexec \
+  --onnx=src/camera_processor/models/yolo26n-pose.onnx \
+  --saveEngine=.cache/tensorrt/yolo26n-pose_fp16.engine \
+  --fp16
+```
+
+If `trtexec` is not in `PATH`, use the JetPack installation path, commonly `/usr/src/tensorrt/bin/trtexec`. Build and launch without Docker:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/.venvs/camera-processor-native/bin/activate
+python -m colcon --log-base log-native build --symlink-install \
+  --build-base build-native --install-base install-native
+bash run_native.sh launch_nogui.py
+```
+
+Use `bash run_native.sh` for the GUI/web-video launch or `bash run_native.sh launch_gmm.py` for Empatica and Polar only. Stop with Ctrl+C. The engines stay in the ignored `.cache/tensorrt` folder and are not uploaded to GitHub.
+
+## Configuration and further documentation
+
+- [`.env.example`](./.env.example) — template for local settings. Copy it to `.env`; do not commit credentials.
+- [Polar H10 quickstart](./docs/POLAR_QUICKSTART.md) — Windows BLE bridge, Android input, sensors, and Polar configuration.
+- [Jetson native guide](./docs/JETSON_NATIVE.md) — native ROS 2 setup and TensorRT engine generation.
+- [Jetson GMM runbook](./docs/JETSON_GMM_RUNBOOK.md) — starting and stopping the Empatica GMM workflow.
+- [Monitoring ROS topics on Jetson](./docs/MONITOR_TOPICS_NATIVE.md) — topic inspection commands.
+- [Rosbag storage estimate](./docs/ROSBAG_STORAGE_ESTIMATE.md) — recording size guidance.
+- [Unity message reference](./docs/UNITY_POLAR_EMPATICA_MESSAGES.md) — Polar and Empatica message formats.
