@@ -12,6 +12,22 @@ A ROS 2 Jazzy workspace for processing camera video and wearable-sensor data. It
 
 The repository includes the example videos and runtime model files. TensorRT engines for native Jetson inference are generated on the Jetson and are not committed.
 
+## Relationship with PolarAPP
+
+[`PolarAPP`](https://github.com/CarlosFreitasING/polarh10-app-ros2) is the
+companion Android client for this repository's `polarh10_monitor` node. In
+`POLAR_INPUT_MODE=android`, the node discovers PolarAPP over UDP port `8766`
+and receives the Polar H10's HR, RR, and ECG events as UTF-8,
+newline-delimited JSON over TCP port `8765`. It then records the session,
+performs the configured fatigue inference, and publishes results on
+`/polar/fatigue/<model>` topics.
+
+The repositories are separate and communicate over this protocol; neither
+needs to contain the other as a source dependency. PolarAPP connects directly
+to the Polar H10 over Bluetooth. Alternatively, this repository can run its
+Python BLE bridge with `POLAR_INPUT_MODE=bridge`, without the Android app.
+See the [Polar H10 quickstart](./docs/POLAR_QUICKSTART.md) for setup details.
+
 ## Requirements
 
 - Git
