@@ -1,0 +1,9 @@
+{
+  "name": "ROS 2 Jazzy Camera Processor",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "ros2_camera_processor",
+  "workspaceFolder": "/workspaces/ros2_ws",
+  "overrideCommand": false,
+  "shutdownAction": "stopCompose",
+  "postCreateCommand": "bash -lc 'source /opt/ros/jazzy/setup.bash && colcon build'"
+}

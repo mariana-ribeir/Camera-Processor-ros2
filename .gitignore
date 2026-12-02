@@ -1,6 +1,5 @@
 #I added 
-# VS Code Dev Container Configuration
-.devcontainer
+# VS Code workspace configuration
 .vscode
 
 # ROS 2 Colcon artifacts

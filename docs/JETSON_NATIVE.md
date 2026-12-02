@@ -13,6 +13,31 @@ motor `.engine` correspondiente en `.cache/tensorrt`; si falta, el nodo da un
 error claro en lugar de cambiar silenciosamente a CPU. `run_native.sh` define
 `CAMERA_TENSORRT_ENGINE_DIR` para esa carpeta.
 
+## Preparar motores TensorRT en una Jetson nueva
+
+Los motores `.engine` son específicos de la Jetson y de su version de TensorRT;
+no se incluyen en Git ni se deben copiar desde `.cache/tensorrt` de otro equipo.
+Las fuentes ONNX necesarias sí están versionadas. En la Jetson, con JetPack y
+TensorRT instalados, genera los motores FP16 desde la raíz del proyecto:
+
+```bash
+mkdir -p .cache/tensorrt
+trtexec \
+  --onnx=src/camera_processor/models/best.onnx \
+  --saveEngine=.cache/tensorrt/best_fp16.engine \
+  --fp16
+trtexec \
+  --onnx=src/camera_processor/models/yolo26n-pose.onnx \
+  --saveEngine=.cache/tensorrt/yolo26n-pose_fp16.engine \
+  --fp16
+```
+
+Si `trtexec` no está en el `PATH`, usa su ruta de JetPack, normalmente
+`/usr/src/tensorrt/bin/trtexec`. Mantén los nombres de salida indicados: los
+nodos los buscan en `.cache/tensorrt`. La compilación se realiza en la Jetson
+que ejecutará el proyecto; no es necesaria para Docker en un PC, que usa ONNX
+Runtime en CPU.
+
 ## Iniciar
 
 Desde PowerShell en el PC:
