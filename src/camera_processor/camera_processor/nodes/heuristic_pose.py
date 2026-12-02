@@ -4,12 +4,12 @@ import rclpy
 import threading
 import cv2
 from rclpy.node import Node
-from ultralytics import YOLO
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
 from rclpy.executors import MultiThreadedExecutor
 from ament_index_python import get_package_share_directory
 from camera_processor.helpers.pose_detector import pose_process_frame_keypoints
+from camera_processor.helpers.yolo_backend import load_yolo_model
 from camera_interfaces.msg import PersonDetectionArray, PoseDetectionArray, PoseDetection
 
 """
@@ -47,8 +47,9 @@ class HeuristicPoseNode(Node):
         model_path = os.path.join(pkg_share, 'models', 'yolo26n-pose.onnx')
 
         # load the model
-        self.model = YOLO(model_path)
         self.get_logger().info(f"Loading YOLO model from {model_path}...")
+        self.model = load_yolo_model(model_path, task='pose')
+        self.get_logger().info(f"YOLO backend: {self.model.backend_name}")
 
         #ROS
         self.bridge = CvBridge()

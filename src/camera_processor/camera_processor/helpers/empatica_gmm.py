@@ -47,7 +47,7 @@ CLUSTER_LABELS = {
     5: 'Deep Sleep',
     6: 'Work / Concentration',
     7: 'Work / Concentration',
-    8: 'Physical Activity',
+    8: 'Intense Physical Activity',
 }
 S3_DATE_PATTERN = re.compile(
     r'participant_data/(\d{4}-\d{2}-\d{2})/.*/digital_biomarkers/'

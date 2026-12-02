@@ -3,13 +3,13 @@ import rclpy
 import os
 import threading
 import cv2
-from ultralytics import YOLO
 from rclpy.node import Node
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
 from rclpy.executors import MultiThreadedExecutor
 from ament_index_python.packages import get_package_share_directory
 from camera_processor.helpers.pose_detector import pose_process_frame_model
+from camera_processor.helpers.yolo_backend import load_yolo_model
 from camera_interfaces.msg import PersonDetectionArray, PoseDetectionArray, PoseDetection
 
 """
@@ -53,7 +53,8 @@ class IaPoseNode(Node):
         pkg_share = get_package_share_directory('camera_processor')
         model_path = os.path.join(pkg_share, 'models', 'best.onnx')
         self.get_logger().info(f"Loading YOLO model from {model_path}...")
-        self.model = YOLO(model_path)
+        self.model = load_yolo_model(model_path, task='detect')
+        self.get_logger().info(f"YOLO backend: {self.model.backend_name}")
 
         # state and thread
         self.last_frame = None
